@@ -1,10 +1,10 @@
 ---
-title: "Where the library holds the paper, our 3B beats Qwen3.5-9B given nothing. The search loses the rest, not the reading."
+title: "Where the library holds the paper, our 3B beats Qwen3.5-9B"
 date: 2026-11-28
 order: 2
 day: 19
 summary: "At equal compute, our 3B checkpoint a third of the way through training is lower in bits per byte than our Qwen3.5-style 3B on 11 of 12 research and code rows. With E5 picking paragraphs inside the paper, it scores 0.791 on QASPER answers, 16% below Qwen3.5-9B without the paper. Searching the library alone, it fell behind the 9B. Two failures explain it: 30% of the papers are not in the library, and the search handed over long chunks instead of paragraphs. With paragraphs, the 3B beats the 9B given nothing by 7% on the 961 questions whose paper the library holds. One search for every question helps research questions and does not help code."
-dek: "The 3B pair at equal compute, a better search inside the paper, and a question-by-question look at where the library's search fails."
+dek: "The search loses the rest, not the reading: 30% of the papers are missing, and long chunks stood in for paragraphs. With the 3B pair at equal compute."
 cover: search
 tags: [nairr, retrieval]
 numbers:

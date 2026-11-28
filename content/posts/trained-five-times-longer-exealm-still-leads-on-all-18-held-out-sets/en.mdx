@@ -1,10 +1,10 @@
 ---
-title: "Trained five times longer, ExeaLM still leads the Qwen3.5 design on all 18 held-out sets. Its TONN layer finds a fact one window back twice as often as attention."
+title: "At five times the training, ExeaLM still leads on every held-out set"
 date: 2026-11-28
 order: 1
 day: 19
 summary: "Three 0.5B models trained on the same 10B tokens, 20 per parameter, one seed each. ExeaLM leads our Qwen3.5-style build on all 18 held-out sets, by 0.35% on short windows and 3.2% on long documents read as a stream. It recalls 10% more of a document (p = 4e-23) and is 4.4% to 4.8% lower in bits per byte on BigCodeBench. With attention in place of its TONN layer, the model is even on text but finds a pass key one window back 0.20 of the time, against ExeaLM's 0.42. The lead on short windows narrows with longer training, as it did at 0.1B."
-dek: "ExeaLM, its attention-only control and our Qwen3.5-style build at 0.5B and 10B tokens: held-out text, long documents, exact recall, questions written by people and benchmarks."
+dek: "Its TONN layer finds a fact one window back twice as often as attention. ExeaLM, its attention-only control and our Qwen3.5-style build at 0.5B and 10B tokens."
 cover: stack
 tags: [nairr, architecture, scaling]
 numbers:

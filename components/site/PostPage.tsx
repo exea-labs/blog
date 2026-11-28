@@ -37,7 +37,7 @@ export async function PostPage({ slug, lang }: { slug: string; lang: Lang }) {
             <p className="mono text-ink-3">
               <span className="text-signal-ink">{d.day(meta.day)}</span> · <time dateTime={meta.date}>{d.dateFmt(meta.date)}</time>
             </p>
-            <h1 className="h-display mt-5">{meta.title}</h1>
+            <h1 className={`h-display mt-5${meta.title.length > (ja ? 22 : 45) ? " h-display--long" : ""}`}>{meta.title}</h1>
             <p className="mt-6 max-w-[34rem] text-[1.35rem] font-light leading-snug text-ink-2">{meta.dek}</p>
           </div>
           <dl className="titleblock enter" data-pagefind-ignore>
