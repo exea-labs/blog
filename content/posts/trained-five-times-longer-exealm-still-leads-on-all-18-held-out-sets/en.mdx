@@ -1,0 +1,122 @@
+---
+title: "Trained five times longer, ExeaLM still leads the Qwen3.5 design on all 18 held-out sets. Its TONN layer finds a fact one window back twice as often as attention."
+date: 2026-11-28
+order: 1
+day: 19
+summary: "Three 0.5B models trained on the same 10B tokens, 20 per parameter, one seed each. ExeaLM leads our Qwen3.5-style build on all 18 held-out sets, by 0.35% on short windows and 3.2% on long documents read as a stream. It recalls 10% more of a document (p = 4e-23) and is 4.4% to 4.8% lower in bits per byte on BigCodeBench. With attention in place of its TONN layer, the model is even on text but finds a pass key one window back 0.20 of the time, against ExeaLM's 0.42. The lead on short windows narrows with longer training, as it did at 0.1B."
+dek: "ExeaLM, its attention-only control and our Qwen3.5-style build at 0.5B and 10B tokens: held-out text, long documents, exact recall, questions written by people and benchmarks."
+cover: stack
+tags: [nairr, architecture, scaling]
+numbers:
+  - { value: "3.2%", label: "lower bits per byte than our Qwen3.5-style build on long documents read as a stream, 0.5B at 20 tokens per parameter (0.791 against 0.817, ahead on all 18 sets)" }
+  - { value: "0.42", label: "pass keys found one window back by ExeaLM (27 of 64), against 0.20 with attention in place of its TONN layer and 0 for the Qwen3.5-style build" }
+  - { value: "4.8%", label: "lower bits per byte than the Qwen3.5-style build on BigCodeBench with library passages, 4.4% without (one seed; 95% intervals below 0.96)" }
+credits:
+  - { login: AvnehSBhatia, name: "Avneh Bhatia", what: "Chose the three-way run at 20 tokens per parameter and asked for the tests of what the TONN layer adds beyond attention." }
+  - { login: jaztulsi, name: "Jasraj Tulsi", what: "Wrote training across processes with PyTorch DDP (PR #68), which trained these three models on two and four H100s." }
+sources:
+  - { label: "results/expanse/README.md, section 32: every number here, with what it does not show", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/README.md" }
+  - { label: "results/expanse/text_20x.json and stream8_20x.json: the 18 held-out sets, read alone and as a stream", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/text_20x.json" }
+  - { label: "results/expanse/longctx_20x_paired.json and longctx16_20x_paired.json: recall, code next line and pass key, with McNemar tests", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/longctx_20x_paired.json" }
+  - { label: "experiments/longctx_paired.py: the paired tests", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/experiments/longctx_paired.py" }
+  - { label: "results/expanse/indep_tests_20x.json: QASPER, PubMedQA, BigCodeBench and DS-1000 with 95% intervals", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/indep_tests_20x.json" }
+  - { label: "results/expanse/bench_exealm_500m_20x_s0.json and the two others: zero-shot benchmarks", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/bench_exealm_500m_20x_s0.json" }
+  - { label: "Models: huggingface.co/exea-labs/exealm-nairr (exealm_500m_20x_s0, strongllama_500m_20x_s0, qwen_500m_20x_s0)", href: "https://huggingface.co/exea-labs/exealm-nairr" }
+---
+
+Every lead ExeaLM has shown so far came from models trained on 4.1 tokens per parameter, or from 0.1B models trained longer. A lead that holds only in short training would not survive a 9B trained on a trillion tokens. This post tests three 0.5B models trained five times as long, on 10B tokens each: ExeaLM, the same model with attention in place of its <Term id="tonn">TONN</Term> layer, and our Qwen3.5-style build.
+
+## Three models, the same 10B tokens
+
+All three have about 510M <Term id="params">parameters</Term> (508.5M, 510.1M and 511.3M), so their training compute in FLOPs is equal within 1%. Each trained 38,173 steps on the same 10.0B tokens, 20 per parameter, at learning rate 0.001 with the same schedule. That ratio is close to Chinchilla's compute-optimal 20.
+
+- **ExeaLM**: attention layers with a gate, QK-norm, value residual and XSA, and one TONN layer in the middle. It reads <Term id="streams">streams</Term> of four windows mixed with single windows over the last 20% of training.
+- **The attention-only control**: ExeaLM with attention in place of the TONN layer, the same streams and recipe. It measures what the TONN layer adds.
+- **Our Qwen3.5-style build**: <Term id="deltanet">Gated DeltaNet</Term> in three of every four layers and gated attention in the fourth, reading single windows as the design is published.
+
+One <Term id="seed">seed</Term> each. These three models are on [Hugging Face](https://huggingface.co/exea-labs/exealm-nairr).
+
+## ExeaLM leads on all 18 sets, by less on short windows
+
+<Term id="bpb">Bits per byte</Term> on the study's 18 held-out sets, lower is better:
+
+| 0.5B, 20 tokens per parameter | ExeaLM | Attention-only control | Qwen3.5-style |
+|---|---|---|---|
+| Windows of 512 tokens read alone | 0.8503 | **0.8501** | 0.8533 |
+| 4,096-token documents <Term id="read-stream">read as a stream</Term> (windows 1 to 7) | **0.7910** | 0.7918 | 0.8168 |
+| The same documents, every window alone | 0.8782 | **0.8778** | 0.8818 |
+
+ExeaLM is ahead of the Qwen3.5-style build on all 18 sets both ways. Read alone, the margins are 0.0013 to 0.0086. Read as a stream, they are 0.016 to 0.040, and 3.2% on the mean.
+
+Five times the training narrows the lead a little. At 4.1 tokens per parameter (2 seeds) it was 0.0054 on windows alone and 3.6% on long documents. Here it is 0.0030 and 3.2%. The 0.1B pair trained to 110 tokens per parameter showed the same pattern: the short-window lead shrinks and the long-document lead mostly holds.
+
+The control and ExeaLM are even on text. Read alone, they are within 0.0034 on every set: ExeaLM ahead on 7, level on 3, behind on 8. Read as a stream, ExeaLM is 0.0008 lower and ahead on 15 of 18 sets.
+
+## What the TONN layer adds: a fact carried one window on
+
+The study's long-context tasks score <Term id="exact-match">exact matches</Term> on held-out documents read as a stream. Recall asks for a run of text last seen more than a window back. Code next line asks for a line that uses an identifier from far back. A <Term id="pass-key">pass key</Term> is a planted five-digit number asked for later.
+
+| Exact match, read as a stream | Recall | Code next line | Pass key, same window | Pass key, one window back |
+|---|---|---|---|---|
+| **4,096-token documents** | | | | |
+| ExeaLM | **0.322** | 0.056 | 0.906 | **0.422** |
+| Attention-only control | **0.322** | **0.057** | **0.953** | 0.203 |
+| Qwen3.5-style | 0.292 | 0.053 | 0.688 | 0.000 |
+| **8,192-token documents** | | | | |
+| ExeaLM | **0.329** | 0.090 | **0.906** | **0.375** |
+| Attention-only control | 0.327 | **0.090** | **0.906** | 0.156 |
+| Qwen3.5-style | 0.301 | 0.086 | 0.688 | 0.000 |
+
+Every target was scored by every model, so each difference is tested target by target (McNemar's test). Against the Qwen3.5-style build, ExeaLM recalls 10.4% more at 4,096 tokens (p = 4e-23) and 9.3% more at 8,192 (p = 2e-55). It finds the pass key one window back 27 of 64 times against none (p = 1.5e-8), and 12 of 32 against none on the longer documents.
+
+Against the control, recall and code next line are even (p = 0.95 and 0.50). The pass key one window back is not: 0.422 against 0.203. There are 17 trials only ExeaLM gets right and 3 only the control gets (p = 0.003). On the longer documents it is 0.375 against 0.156 (p = 0.04). At 0.25B it was 0.281 against 0.094 ([day 18](/posts/exealm-recalls-12-percent-more-of-a-long-document-at-every-size/)). At both sizes the TONN layer carries an exact fact from one window to the next about twice as often as attention in its place.
+
+No model finds the pass key two or more windows back.
+
+## Questions written by people
+
+The same three models, with no library post-training, scored in bits per byte on reference answers to four sets people wrote: QASPER (questions researchers asked about NLP papers), PubMedQA, BigCodeBench and DS-1000. "Library" puts the top library passage before the question. "Evidence" gives the annotators' evidence paragraphs for QASPER and the abstract for PubMedQA.
+
+| Bits per byte (lower is better) | ExeaLM | Attention-only control | Qwen3.5-style |
+|---|---|---|---|
+| QASPER, question alone | 1.174 | 1.169 | **1.169** |
+| QASPER, library | **1.142** | 1.143 | 1.152 |
+| QASPER, evidence | **0.450** | 0.456 | 0.466 |
+| PubMedQA, question alone | **0.770** | 0.770 | 0.775 |
+| PubMedQA, library | **0.779** | 0.781 | 0.787 |
+| PubMedQA, abstract | **0.626** | 0.634 | 0.642 |
+| BigCodeBench, alone | 0.266 | **0.265** | 0.278 |
+| BigCodeBench, library | 0.274 | **0.273** | 0.288 |
+| DS-1000, alone | 0.529 | **0.520** | 0.539 |
+| DS-1000, library | 0.530 | **0.519** | 0.544 |
+
+ExeaLM is ahead of the Qwen3.5-style build on 9 of 10 rows, with every 95% interval below 1. The lead is largest on code: 4.4% and 4.8% on BigCodeBench, 1.8% and 2.5% on DS-1000. It is behind on QASPER's question alone, by 0.5%.
+
+Against the control, ExeaLM is better at using text it is given: 1.3% lower on QASPER with the evidence and 1.2% on PubMedQA with the abstract. The control is better on code, 1.7% to 2.3% on DS-1000. That is the same split the pass key shows. What the TONN layer adds is in reading and carrying given text. On plain text and on code, attention does as well.
+
+## Benchmarks
+
+Zero-shot accuracy on seven benchmarks (lm-eval harness):
+
+| | HellaSwag | ARC-Easy | ARC-Challenge | PIQA | WinoGrande | SciQ | LAMBADA | Mean |
+|---|---|---|---|---|---|---|---|---|
+| ExeaLM | 0.341 | 0.450 | **0.265** | 0.611 | 0.504 | **0.752** | **0.354** | **0.468** |
+| Attention-only control | **0.345** | 0.450 | 0.256 | **0.618** | **0.509** | 0.741 | 0.346 | 0.467 |
+| Qwen3.5-style | 0.341 | **0.452** | 0.254 | 0.610 | 0.508 | 0.728 | 0.342 | 0.462 |
+
+The means are within 0.006 on one seed. ExeaLM's gains are on SciQ (0.752 against 0.728) and LAMBADA, which asks for the last word of a passage (0.354 against 0.342), as at 4.1 tokens per parameter. Its mean rose from 0.429 at 2B tokens to 0.468 at 10B.
+
+## A check that disagreed
+
+During training, each model is scored on 512 fixed held-out windows. On that check ExeaLM ended 1.8% ahead of the Qwen3.5-style build (0.7738 against 0.7881) and level with the control (0.7737). The 18 sets put the lead at 0.35%. At 4.1 tokens per parameter the two readings agreed (0.004 and 0.005). Here they disagree for the Qwen3.5-style build only, and we have not found why. We cite the 18 sets.
+
+## What this does not show
+
+- One seed per model and one size. The 0.5B pair at 4.1 tokens per parameter had two seeds that agreed to 0.0003.
+- The Qwen3.5-style build trained on 4 GPUs and the other two on 2. At 0.5B its DeltaNet layers run in plain PyTorch, so its speed is ours, not the design's: these runs compare equal tokens and equal FLOPs. At 3B, where it has the fast kernel, ExeaLM reads 3.8% more tokens a second.
+- The library search, the board and the weight edits are TONN circuits, and they are off in pretraining here. The control has no counterpart for them, so this test measures the TONN layer as a text layer only.
+- Bits per byte on a reference answer is not a graded answer.
+
+## Next
+
+The 3B pair finishes around midnight on 29 November, with ExeaLM's stream phase behind it. The finished pair gets these same tests, then a scaling fit across sizes for the 9B projection. The next post covers the other half of the day: what the library's search gets wrong, and what our 3B does when it finds the paper.

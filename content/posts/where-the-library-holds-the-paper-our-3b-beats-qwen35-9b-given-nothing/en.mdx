@@ -1,0 +1,103 @@
+---
+title: "Where the library holds the paper, our 3B beats Qwen3.5-9B given nothing. The search loses the rest, not the reading."
+date: 2026-11-28
+order: 2
+day: 19
+summary: "At equal compute, our 3B checkpoint a third of the way through training is lower in bits per byte than our Qwen3.5-style 3B on 11 of 12 research and code rows. With E5 picking paragraphs inside the paper, it scores 0.791 on QASPER answers, 16% below Qwen3.5-9B without the paper. Searching the library alone, it fell behind the 9B. Two failures explain it: 30% of the papers are not in the library, and the search handed over long chunks instead of paragraphs. With paragraphs, the 3B beats the 9B given nothing by 7% on the 961 questions whose paper the library holds. One search for every question helps research questions and does not help code."
+dek: "The 3B pair at equal compute, a better search inside the paper, and a question-by-question look at where the library's search fails."
+cover: search
+tags: [nairr, retrieval]
+numbers:
+  - { value: "0.791", label: "bits per byte on QASPER answers, 3B ExeaLM checkpoint given E5's three paragraphs from the paper, against 0.945 for Qwen3.5-9B without the paper (95% interval of the ratio 0.805 to 0.869)" }
+  - { value: "0.910", label: "the same 3B through the library alone, on the 961 questions whose paper the library holds, against 0.978 for Qwen3.5-9B given nothing (interval 0.893 to 0.965)" }
+  - { value: "11 of 12", label: "research and code rows where the 3B ExeaLM is lower than our Qwen3.5-style 3B at equal compute (BigCodeBench 6.5% and 8.5%)" }
+credits:
+  - { login: AvnehSBhatia, name: "Avneh Bhatia", what: "Asked for the mechanism behind the search's misses, and for one search with fixed settings, so that nothing is fitted to one benchmark." }
+  - { login: jaztulsi, name: "Jasraj Tulsi", what: "Wrote training across processes with PyTorch DDP (PR #68), which post-trained both 3B checkpoints on four GPUs." }
+sources:
+  - { label: "results/expanse/README.md, sections 28, 30, 31 and 33: every number here, with what it does not show", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/README.md" }
+  - { label: "results/expanse/indep_tests.json: the four sets for every model and condition, sections 30 and 31", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/indep_tests.json" }
+  - { label: "results/studio/qasper_select2.json: how often each search's paragraphs hold the evidence", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/studio/qasper_select2.json" }
+  - { label: "results/expanse/indep_tests_lib2p.json: QASPER through the library with paragraph picks", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/indep_tests_lib2p.json" }
+  - { label: "results/expanse/indep_tests_general.json and general_search.json: one search on all four sets", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/indep_tests_general.json" }
+  - { label: "experiments/external/: qasper_select.py, qasper_lib2.py, qasper_lib2_rank.py, general_search.py", href: "https://github.com/exea-labs/ExeaLM/tree/nairr/experiments/external" }
+---
+
+The [last post](/posts/against-released-models-our-0-5b-matches-olmo-2-1b-after-nine-times-our-tokens/) ended on a weak link. Given the evidence paragraphs, our models' bits per byte on research answers fall by 62%, but our search rarely found them. This post fixes part of that and finds where the rest is lost. It starts with the 3B pair, which had only been compared with the released 9B.
+
+## At equal compute, our 3B leads on the library and on code
+
+We froze our two 3B models at the same moment of pretraining, a third of the way through: ExeaLM at step 16,265 (4.3B tokens) and our Qwen3.5-style build at step 15,717 (4.1B tokens). The comparison is at <Term id="equal-compute">equal compute</Term>. ExeaLM's faster steps gave it 3.5% more tokens, which is worth 0.35% in held-out bits per byte. Both then had the same 3,000 steps of library post-training.
+
+On the library's held-out research questions, with the entry the search finds, ExeaLM scores 0.239 bits per byte against 0.258, 7.4% lower. With each question's own entry it is 11.5% lower (0.147 against 0.166), and 4% to 5% lower on held-out tasks. Released Qwen3.5-9B-Base, shown three worked examples and no library, scores 0.700.
+
+On the four sets people wrote (QASPER, PubMedQA, BigCodeBench, DS-1000; 12 set-and-condition rows), the 3B ExeaLM is lower on 11. It leads most on code: 6.5% and 8.5% on BigCodeBench without and with library passages, 4.5% and 5.1% on DS-1000. The exception is PubMedQA with no help, where the Qwen3.5-style 3B is 1.7% lower.
+
+## A better search inside the paper
+
+QASPER gives the paper with each question, as a research assistant would have it. Our first test picked the paper's three paragraphs with a keyword search, BM25. We compared ways to pick them by how often the picked text holds a paragraph the annotators marked as evidence (1,240 questions; `qasper_select.py`):
+
+| How the paragraphs are picked | Evidence in the text given |
+|---|---|
+| Keyword search (BM25) | 0.355 |
+| E5-large-v2, a released 335M-parameter embedding model | 0.541 |
+| Five embedding models fused | 0.556 |
+| Our 0.5B reranking by how well each paragraph predicts the question | 0.422 |
+
+With E5's paragraphs, the 3B ExeaLM scores 0.791 on QASPER answers. That is 16% below Qwen3.5-9B without the paper (0.945; 95% interval of the ratio 0.805 to 0.869). The 0.5B ExeaLM, 18 times smaller than the 9B, scores 0.854, 10% below it. The better search helps every model by 12% to 13%. Given the same paragraphs the 9B reaches 0.640, and ExeaLM stays 3.3% below the Qwen3.5-style 3B.
+
+## Through the library alone, the 3B fell behind
+
+Without the paper, the model has to find it in the library's human tier (36.8M passages of text people wrote). A two-step search finds the paper by its title, then a passage of it for the question. With E5 for the passage, the 3B scored 1.015 against the 9B's 0.945 given nothing. We then took the search apart question by question.
+
+One question shows the failure. It asks how long training took, about the DistilBERT paper; the answer is one sentence in one paragraph of the paper. The general search had 176 candidate paragraphs for it, 36 from the paper. It gave the model a Hugging Face model card and two notebook cells that repeat the paper's title and say nothing about training time. The 3B scored 1.435 on the answer, no better than with nothing (1.429). Given the paper's own paragraphs, it scored 0.456, close to its 0.422 with the evidence alone. Qwen3.5-9B scored 1.266 with nothing and 0.256 with the paragraph.
+
+Reading was not the problem. Over all 1,372 questions, two failures are:
+
+- **30% of the papers are not in the library.** We built a table of every document title in the human tier: 16.7M titles over 36.8M passages. The paper's title is in it for 69.5% of questions. For 132 of the 415 papers, no title in the library is even close. The human tier holds only text no ExeaLM model trained on, so it leaves out each source's training slice, and its sources do not hold all of arXiv. No ranking can find a paper the library does not have.
+- **When the paper is found, the model gets a chunk instead of the right paragraphs.** The library stores papers as passages of about 3,000 characters, about five paragraphs each. One passage is not the three paragraphs that answer the question. On the questions whose passage was from the paper, the 3B scored 0.971 through the library against 0.820 with the paper in hand.
+
+## With paragraphs, the 3B beats the 9B where the library has the paper
+
+We changed the second step. The found paper's passages are split into paragraphs, E5 ranks them for the question, and the top three go in, at most 2,500 characters, the same as with the paper in hand. We also open the paper by its exact title first, from the title table. Bits per byte on QASPER through the library, no paper given:
+
+| Title lookup, then | Passage from the paper | ExeaLM 3B | Qwen3.5-style 3B | Qwen3.5-9B |
+|---|---|---|---|---|
+| Nothing given | | 1.211 | 1.231 | **0.945** |
+| Title search, one passage (keyword) | 0.532 | 1.063 | 1.085 | **0.845** |
+| Title matched, one passage (E5) | 0.692 | 1.015 | 1.038 | **0.793** |
+| Exact title, three paragraphs (E5) | 0.700 | 0.973 | 0.999 | **0.762** |
+
+On the 961 questions whose paper the library holds, the 3B ExeaLM scores 0.910 against 0.978 for Qwen3.5-9B given nothing. That is 7% lower, with a 95% interval of 0.893 to 0.965 for the ratio, and better on 428 of the 961 questions. On the other 411 it scores 1.097 against 0.879. Over all 1,372 it is 3% behind. ExeaLM stays 2.6% ahead of the Qwen3.5-style 3B.
+
+## One search for every question
+
+The search above is built for questions that name a paper. A library has to serve every question, and a search tuned to one benchmark would not tell us much. So we wrote one pipeline, `general_search.py`, with its settings fixed before scoring:
+
+1. The top 10 passages of each library tier by keyword search: the written tier, entries that explain concepts, and the human tier. If the question names a paper, that paper is opened by its exact title too.
+2. Every passage split into paragraphs. Any paragraph that shares a 13-token stretch with the reference answer is dropped.
+3. E5 ranks all the paragraphs together for the whole question, and the top three go before it.
+
+Because both tiers are ranked together, a written explanation of a concept competes with a paper's own text. A question can get the idea around it as well as a fact. Bits per byte with nothing given, then with this search:
+
+| | QASPER | PubMedQA | BigCodeBench | DS-1000 |
+|---|---|---|---|---|
+| ExeaLM 3B | 1.211 → **1.100** | 0.871 → **0.789** | 0.257 → 0.264 | 0.517 → 0.521 |
+| Qwen3.5-style 3B | 1.231 → 1.129 | 0.857 → 0.801 | 0.274 → 0.281 | 0.542 → 0.544 |
+| Qwen3.5-9B | 0.945 → 0.879 | 0.617 → 0.613 | 0.142 → 0.147 | 0.347 → 0.348 |
+
+It helps on research questions for every model, and most for the library-trained ones: 9.4% on PubMedQA for the 3B against 0.7% for the 9B. It does not help on code. Every model, the 9B included, is 1.7% to 3.4% worse on BigCodeBench with it. There the search gives a written explanation first for 87% of questions, and explanations do not help write a function. With this search ExeaLM is ahead of the Qwen3.5-style 3B on all four sets: 2.5%, 1.4%, 6.1% and 4.3%.
+
+On QASPER it does worse than the paper-first search (1.100 against 0.973). The question's long title dominates the query, which is the DistilBERT failure above. The next version opens a named document by its name, ranks inside it with the question alone, and lets the rest of the library compete for what space is left.
+
+## What this does not show
+
+- One seed per model. The 3B models are checkpoints a third of the way through pretraining; the finished pair comes around midnight on 29 November.
+- The 961-question result is for the questions whose paper the library holds, chosen by whether the search found it. The 9B finds those questions harder than the rest without the paper (0.978 against 0.945 overall).
+- We chose E5 by its evidence hits on QASPER's test questions. The check on QASPER's validation split is running.
+- On equal terms, with the same paragraphs, the 9B is ahead: 0.762 against 0.973 through the library, 0.640 against 0.791 with the paper in hand.
+- Bits per byte on a reference answer is not a graded answer.
+
+## Next
+
+The named-document rule goes into the general search. The library needs the papers people ask about: a research assistant can fetch a named paper, which is the paper-in-hand setting, where the 3B is already ahead. The third post today sets out where ExeaLM stands and what we test next, including post-training that teaches the model to pull the facts it needs from what the search gives.

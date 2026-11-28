@@ -1,0 +1,103 @@
+---
+title: "Where ExeaLM stands before the 3B finishes: what holds, what does not, and what the 9B needs"
+date: 2026-11-28
+order: 3
+day: 19
+summary: "From 0.1B to 0.5B and up to 110 tokens per parameter, ExeaLM leads our Qwen3.5-style build on every held-out set we test: by 3% to 5% on long documents and 10% to 14% in exact recall. Its lead on short windows shrinks with size and training, from 2.8% to 0.35%. With its library, our 0.5B scores 60% below Qwen3.5-9B without one on held-out research questions, and our 3B checkpoint beats the 9B on papers it can read. On equal terms the released 9B is far ahead. Our 9B on 1T tokens needs about 78,000 H100 GPU-hours, $202,000 to $299,000 at public list prices. Next: post-training that teaches the model to pull facts from what it reads and reason from them, looped layers, and a search that finds the paper."
+dek: "Every result that bears on the 9B, the ones that hold and the ones that do not, its cost, and the research we run next."
+cover: stack
+tags: [nairr, plan, architecture, retrieval, scaling]
+numbers:
+  - { value: "3% to 5%", label: "lower bits per byte than our Qwen3.5-style build on long documents read as a stream, at every size and training length tested (0.1B to 0.5B, 4 to 110 tokens per parameter)" }
+  - { value: "60%", label: "lower bits per byte on held-out research questions, 0.5B ExeaLM with its library (0.282) against Qwen3.5-9B-Base without one (0.700)" }
+  - { value: "78,000", label: "H100 GPU-hours to pretrain our 9B on 1T tokens at its measured speed, $202,000 to $299,000 at list prices" }
+credits:
+  - { login: AvnehSBhatia, name: "Avneh Bhatia", what: "Set what the study has to show for the 9B, and proposed the two tests that start next: evidence-first post-training with a teacher, and looped layers over what the model reads." }
+  - { login: jaztulsi, name: "Jasraj Tulsi", what: "Wrote training across processes with PyTorch DDP (PR #68), which trained every model above 0.25B in this study." }
+sources:
+  - { label: "results/expanse/README.md: every result, sections 9 to 35", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/README.md" }
+  - { label: "docs/funding_report/report.pdf: the funding case, its tiers and their sources", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/docs/funding_report/report.pdf" }
+  - { label: "docs/post_training.md: the 9B's post-training stages", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/docs/post_training.md" }
+  - { label: "results/expanse/nine_b.json: the 9B's measured speed on four H100s (README, section 16)", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/nine_b.json" }
+  - { label: "experiments/loop/loop_post.sh and tests/test_loops.py: the looped-layer test", href: "https://github.com/exea-labs/ExeaLM/tree/nairr/experiments/loop" }
+  - { label: "docs/decisions.md: why the 9B keeps its TONN layer", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/docs/decisions.md" }
+---
+
+ExeaLM is a language model for research and code. The bet is a 9B model, trained on a trillion tokens, that learns more per token than today's designs, remembers more of a long input, and reads a library of research and code as it answers. Four days on H100s from the NAIRR Pilot have tested that bet from 0.1B to 3B. The 3B pair finishes around midnight on 29 November. This post collects what the study has shown so far, the parts that hold and the parts that do not, for readers deciding what comes next.
+
+## ExeaLM learns more per token than the Qwen3.5 design
+
+Every comparison is against our build of the Qwen3.5 design. It is trained on the same data, the same tokens and the same recipe, so the difference is the design. <Term id="bpb">Bits per byte</Term> on 18 held-out sets, lower is better:
+
+| Size, tokens per parameter | Seeds | Short windows: ExeaLM, Qwen3.5-style | Lead | Long documents, read as a stream | Lead |
+|---|---|---|---|---|---|
+| 0.1B, 4.1 | 3 | 1.157, 1.190 | 2.8% | 1.096, 1.157 | 5.3% |
+| 0.25B, 4.1 | 3 | 1.014, 1.026 | 1.2% | 0.955, 0.997 | 4.2% |
+| 0.5B, 4.1 | 2 | 0.933, 0.939 | 0.6% | 0.873, 0.906 | 3.6% |
+| 0.5B, 20 | 1 | 0.850, 0.853 | 0.35% | 0.791, 0.817 | 3.2% |
+| 0.1B, 110 | 2 | 0.958, 0.963 | 0.6% | 0.902, 0.946 | 4.7% |
+
+ExeaLM is ahead on every held-out set at every size, on both seeds where there are two. The lead on long documents holds at 3% to 5%. In exact answers it is larger: ExeaLM recalls 14%, 12% and 12% more text last seen more than a window back at 0.1B, 0.25B and 0.5B, and 10% more at 0.5B trained five times longer (p below 1e-20 at every size). At 0.5B trained five times longer, it is 4.4% to 4.8% lower on BigCodeBench and 1.8% to 2.5% on DS-1000. At 3B, our two models frozen at equal compute a third of the way through training, ExeaLM is lower on 11 of 12 research and code rows.
+
+## What the TONN layer does that attention does not
+
+ExeaLM has one <Term id="tonn">TONN</Term> layer, in the middle of its stack. To see what it adds, we train the same model with attention in its place. On plain text the two are even, and with long training the attention version is slightly ahead (0.958 against 0.960 at 110 tokens per parameter). Its clear wins are in carrying and using what the model has read:
+
+- **A fact carried one window on.** A <Term id="pass-key">pass key</Term> planted one 512-token window back is found 0.281 of the time against 0.094 at 0.25B (3 seeds, p = 3e-8), and 0.42 against 0.20 at 0.5B trained five times longer (p = 0.003). Our Qwen3.5-style build finds it none of the time.
+- **Reading given text.** Given the evidence for a QASPER answer, or a PubMedQA abstract, the 0.5B ExeaLM is 1.2% to 1.3% lower in bits per byte than the attention version.
+- **The memory circuits.** The library search, the board between copies of the model and the weight edits are TONN circuits; an attention layer cannot hold them. That is why the 9B keeps its TONN layer.
+
+## A library that does the work of a larger model
+
+The model ships with a library: about 194,000 entries a large teacher model wrote on research and code topics, and 36.8M passages of text people wrote, searched as the model answers. After 3,000 steps of post-training on it, our 0.5B ExeaLM scores 0.282 bits per byte on held-out research questions with the entry the search finds. Released Qwen3.5-9B-Base, shown three worked examples, scores 0.700 without a library. That is 60% lower with 18 times fewer parameters. Our 3B checkpoint scores 0.239, and at equal compute 7.4% below our Qwen3.5-style 3B with the same library. Given the same library, the 9B is ahead (0.171).
+
+The library post-training also lifts closed-book benchmarks: the 0.5B's SciQ and ARC accuracy goes from 0.418 to 0.486 after 1.4 H100-hours. With its library at test time it matches OLMo-2-1B after nine times our tokens (0.495 against 0.493).
+
+On research questions people wrote about papers, the 3B checkpoint given the paper and E5's three best paragraphs scores 0.791 on the answers. That is 16% below Qwen3.5-9B without the paper. Through the library alone, it beats the 9B given nothing by 7% on the 70% of questions whose paper the library holds ([the post before this one](/posts/where-the-library-holds-the-paper-our-3b-beats-qwen35-9b-given-nothing/)).
+
+## What does not hold yet
+
+- **The short-window lead shrinks.** It goes from 2.8% at 0.1B to 0.35% at 0.5B with five times the training. At 3B, before ExeaLM's stream phase, the two models are level in training (0.7745 against 0.7746 at step 27,000). The finished 3B decides whether the long-document lead holds at that size.
+- **On equal terms, the released 9B is far ahead.** On the four sets people wrote, our 3B checkpoint's bits per byte are 1.2 to 1.8 times the 9B's. Given the same paragraphs, the 9B leads. Our 9B would train on 1T tokens; Qwen3 was trained on about 36T.
+- **The library does not help on code yet.** With one general search, every model scores 1.7% to 3.4% worse on BigCodeBench, the 9B included.
+- **The search misses.** 30% of the QASPER papers are not in the library at all, and the general search lets a long title crowd out the question.
+- **Post-training on one source's format hurts elsewhere.** Library post-training made the 0.5B slightly worse on outside research questions (QASPER with the library 1.228 to 1.283).
+- **Some results rest on one seed**: the 0.5B run at 20 tokens per parameter and both 3B models.
+
+## What the 9B costs
+
+Measured on one node of four H100s, our 9B (9.28B parameters) runs at 206 TFLOP/s per GPU and uses 40 of its 80 GB. Pretraining on 1T tokens then takes about 75,000 H100 GPU-hours, plus about 3,000 for the stream phase. That is $202,000 to $299,000 at public on-demand prices of $2.69 to $3.99 per GPU-hour, or about 25 days on 128 H100s if the speed holds at that scale. With post-training, evaluation, the teacher's data and a reserve, the full run is about 112,000 GPU-hours, $301,000 to $447,000.
+
+## What we test next
+
+**Evidence-first post-training.** Search finds the text, but the model still has to get from raw facts to an answer. In the DistilBERT example of the last post, the 3B copied the answer once it had the right paragraph. Many questions need more: a number in one paragraph, a condition in another, and a step between them. The plan:
+
+1. For each training question, the general search's paragraphs go in front, whether or not they hold the answer.
+2. A teacher model (DeepSeek-V4-Flash, which wrote library v2) writes three parts: the facts the answer needs, quoted word for word from those paragraphs (or a note that they do not answer it), a few short steps from the facts to the answer, and the answer.
+3. Every example is checked by code before it is kept: each quote must appear in the given text, and the answer must match the reference where there is one.
+4. ExeaLM post-trains on these at 0.5B. A control post-trains on the same questions with the answers alone. Both are scored on the held-out sets, with the model writing its own facts and steps before the answer is scored.
+
+Sources for the questions are the library's training questions, QASPER's training split (never its test questions), PubMedQA's questions outside its labelled test set and code problems with tests. This extends the paper-reading stage already in the 9B's post-training plan (`docs/post_training.md`). It also gives the post-training many sources instead of one.
+
+**Looped layers over what the model reads.** A looped model runs a block of its layers more than once on the same input, with the same weights. That gives the model more computation per token without more parameters. The test started today. Three runs share the same 0.5B ExeaLM and the same library post-training:
+
+- no loop, the control;
+- the middle block of five layers, including the TONN layer, run twice (23% more computation per token);
+- the TONN layer alone run three times (9% more).
+
+Each extra pass enters through a gate that starts closed, so the looped models start as the control. Any gain is learned. They are scored on the library's held-out questions and on the four sets people wrote.
+
+**A search that finds the paper.** The name of a document should find it, and the question should rank its paragraphs. The library needs the papers people ask about. The general search also needs a version that helps on code, where explanations do not.
+
+**The 3B, then the fit.** The 3B pair finishes around midnight on 29 November. Its scores, long-document tests and research questions follow. Then comes a scaling fit across 0.1B, 0.25B, 0.5B and 3B for what the 9B should reach.
+
+## What this does not show
+
+- No model in the study is larger than 3B, and the 3B results above are checkpoints a third of the way through training. The 9B's lead is a projection, not a measurement.
+- Bits per byte on reference answers is not a graded answer. Benchmark accuracy at these sizes is close to chance on several tasks.
+- Our Qwen3.5-style build is our implementation of the published design, trained on our data. It is not the released Qwen3.5.
+- The library's comparisons with Qwen3.5-9B give it three worked examples of the format our models were post-trained on. With more examples or post-training the 9B would likely score lower.
+
+## Next
+
+The finished 3B pair, the looped-layer results and a pilot of evidence-first post-training, each with its control, then the scaling fit.
