@@ -153,6 +153,11 @@ export const GLOSSARY: Term[] = [
     ja: { term: "BM25", def: "昔からあるキーワード検索。クエリと共有する珍しい単語で文書を順位づけします。ふつうの検索拡張（RAG）では、プロンプトに貼る文章を選ぶのによく使われます。" },
   },
   {
+    id: "e5",
+    en: { term: "E5", def: "A released embedding model (E5-large-v2) that turns a question and each paragraph into a vector. The paragraphs whose vectors point closest to the question's are ranked first. It searches by meaning, where BM25 searches by shared words." },
+    ja: { term: "E5", def: "公開されている埋め込みモデル（E5-large-v2）。質問と各段落をベクトルに変え、質問のベクトルに最も近い段落を上位に並べます。BM25 が共有する単語で探すのに対し、E5 は意味で探します。" },
+  },
+  {
     id: "gpu-hour",
     en: { term: "GPU-hour", def: "One GPU used for one hour. Shared computers count usage this way: a job on 4 GPUs for 12 hours costs 48 GPU-hours." },
     ja: { term: "GPU 時間", def: "GPU 1 枚を 1 時間使った量。共用の計算機では使用量をこの単位で数えます。4 枚の GPU で 12 時間のジョブは 48 GPU 時間です。" },

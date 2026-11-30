@@ -1,0 +1,113 @@
+---
+title: "With the paper in hand, a draft answer finds our 3B better evidence"
+date: 2026-11-28
+order: 4
+day: 19
+summary: "E5's top 20 paragraphs of a paper hold QASPER's evidence for 94.5% of questions, but the top 3 our model reads hold it for 55%. When the frozen 3B writes a draft answer and the search runs again for the question plus the draft, its bits per byte fall 4.5% at three rounds, and 4.0% on QASPER's validation split, with no training. Across the whole library the same loop gains 0.7% on QASPER and nothing on PubMedQA or code. A broad probe, a condenser, reasoning vectors and looped layers did not hold up."
+dek: "The search finds the evidence. The cut to three paragraphs loses it. A draft answer recovers part of it; four other ideas did not."
+cover: search
+tags: [nairr, retrieval, architecture]
+numbers:
+  - { value: "94.5%", label: "QASPER questions whose evidence is in E5's top 20 paragraphs of the paper, against 54.9% in the top 3 the model is given" }
+  - { value: "4.5%", label: "lower bits per byte on QASPER answers when the frozen 3B drafts an answer and the search runs again, up to three rounds (0.755 against 0.791 for E5 alone; interval 1.8% to 7.6%)" }
+  - { value: "0.7%", label: "what the same loop gains on QASPER through the library's general search, below our 1% bar; on PubMedQA, BigCodeBench and DS-1000 it changes nothing (600 questions a set)" }
+credits:
+  - { login: AvnehSBhatia, name: "Avneh Bhatia", what: "Proposed every test in this post: a recursive refinement of the evidence in the spirit of TRM, a broad probe from research directions, a looped pyramid that condenses what the search finds, reasoning vectors built from the library's answers, and the rule that the frozen model must not be retrained." }
+  - { login: jaztulsi, name: "Jasraj Tulsi", what: "Wrote training across processes with PyTorch DDP (PR #68), which ran the library post-training of the 3B checkpoint tested here on four GPUs." }
+sources:
+  - { label: "results/expanse/README.md, sections 34 to 36: every number here, with what it does not show", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/README.md" }
+  - { label: "results/expanse/broad_probe.json: how deep the evidence sits under one E5 vector and under broad probes", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/broad_probe.json" }
+  - { label: "results/expanse/trm_evidence.json and trm_evidence_3b_r5.json: draft and search again, 3 and 5 rounds", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/trm_evidence.json" }
+  - { label: "results/expanse/search_loop_3b.json and search_loop_3b_paper.json: all four sets, stopping rules, the skip rule", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/search_loop_3b.json" }
+  - { label: "results/studio/search_loop_3b_dev.json, search_loop_500m_pair.json and search_loop_qwen3b.json: the validation split, and the Qwen3.5-style 0.5B and 3B (Mac Studio)", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/studio/search_loop_3b_dev.json" }
+  - { label: "results/expanse/condenser.json: the condenser and its controls", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/condenser.json" }
+  - { label: "results/expanse/reason_gate.json and reason_gate2.json: the two reasoning-vector tests", href: "https://github.com/exea-labs/ExeaLM/blob/nairr/results/expanse/reason_gate2.json" }
+  - { label: "experiments/trm/, probe/, condense/, reason/ and loop/: the scripts, with each test's rule in its docstring", href: "https://github.com/exea-labs/ExeaLM/tree/nairr/experiments" }
+---
+
+The [last post](/posts/where-the-library-holds-the-paper-our-3b-beats-qwen35-9b-given-nothing/) found where the library search loses a paper. 30% of QASPER's papers are not in the library. Where they are, long chunks stood in for paragraphs. This post works with the paper in hand and asks where the right paragraph is lost. It then tests five ways to recover it. One works with the paper in hand, and needs no training.
+
+Unless a section says otherwise, numbers are from QASPER test (1,372 questions people asked about 415 NLP papers), scored in <Term id="bpb">bits per byte</Term> on the reference answer, lower is better. Intervals resample papers, since one paper has several questions. Each test had its pass rule written into its script before it ran.
+
+## The search finds the evidence; the cut to three paragraphs loses it
+
+Our models read three paragraphs before a question, at most 2,500 characters, because they keep little from more than a window or two back. <Term id="e5">E5</Term> ranks the paper's paragraphs for the question. On the 1,240 questions whose evidence is among the paper's paragraphs, this is how often an evidence paragraph is in the top N:
+
+| Ranking | Top 1 | Top 3 | Top 10 | Top 20 | Top 50 |
+|---|---|---|---|---|---|
+| One E5 query vector | 31.9% | **54.9%** | 82.0% | **94.5%** | 99.8% |
+| Broad probe: the question tilted toward 4 of 1,000 research directions | 31.0% | 53.8% | 81.9% | 94.2% | 99.8% |
+| Maximal marginal relevance (each pick unlike the last) | 31.9% | 40.6% | 66.5% | 85.2% | 98.8% |
+
+The broad probe was built to find facts a single narrow query misses. Its 1,000 directions are the centers of 1,000 clusters of the library's written entries; the question is compared with all of them and tilted toward the closest. Tilting toward 4, 16 or 64 directions never beat the plain question.
+
+A single vector already reaches the evidence. It is in the top 20 for 94.5% of questions. The loss comes at the cut to three paragraphs, where it falls to 54.9%. So the question becomes which three paragraphs the model gets.
+
+## Drafting an answer first finds better paragraphs
+
+[TRM](https://arxiv.org/abs/2510.04871) (Jolicoeur-Martineau, 2025) is a tiny network that refines an answer by running itself again and again. We kept the idea and left our model as it was. The frozen model plays the network. It reads E5's top 3 paragraphs and writes a one-line draft answer. E5 then ranks the paper again for the question plus that draft. The new top 3 become the evidence. The loop stops when the evidence stops changing, or after three drafts. No weight changes, so it drops into any finished checkpoint.
+
+The rule, set beforehand: build the loop if it is at least 1% better than E5 alone and better than a single round, both with intervals below 1.
+
+| Evidence given | 0.5B | 3B | 3B: evidence in the top 3 |
+|---|---|---|---|
+| Nothing | 1.295 | 1.211 | |
+| E5 alone | 0.854 | 0.791 | 54.3% |
+| One draft with no evidence, then one search | 0.835 | 0.775 | 55.0% |
+| One round | 0.837 | 0.777 | 58.8% |
+| **Up to three rounds** | **0.823** | **0.755** | 59.7% |
+| The annotators' evidence | 0.480 | 0.445 | |
+
+The 3B is our ExeaLM checkpoint a third of the way through pretraining, after library post-training. Up to three rounds is 4.5% better than E5 alone (95% interval 1.8% to 7.6%) and 2.7% better than one round (0.5% to 5.7%). By the rule, the loop goes in. The 0.5B gains 3.6% over E5 alone, but its extra rounds are not clearly better than one. The loop is worth more to the larger model. Its drafts move the evidence further: an evidence paragraph reaches the top 3 for 59.7% of questions, against 57.8% for the 0.5B.
+
+The third row tests what the draft adds. A draft written with no evidence, from the model's memory alone, helps 2.0%, with an interval that reaches zero. The draft written from the paper's own paragraphs helps more.
+
+Our Qwen3.5-style build gains as much from the loop, so the gain comes from the search. On our Mac Studio, where the drafts differ slightly from the H100's, three rounds fused with E5 help our Qwen3.5-style 0.5B by 2.8% and ExeaLM's by 2.9%. At 3B the Qwen3.5-style checkpoint gains 2.8% fused and 3.6% at three rounds, against ExeaLM's 3.7% and 4.5%. ExeaLM is lower at every stage: 0.829 against 0.865 at 0.5B, and 0.755 against 0.788 at 3B after three rounds.
+
+## More rounds do not keep helping
+
+Run to five rounds, the 3B peaks at round 3 and drifts back:
+
+| Round | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| Bits per byte (E5 alone: 0.791) | 0.777 | 0.765 | **0.755** | 0.767 | 0.773 |
+| Questions whose evidence changed | 1,074 | 482 | 316 | 242 | 205 |
+
+The loop does not settle. About 200 questions keep trading paragraphs. After round 3 the trades cost more than they find. Fusing each round's ranking with E5's original one keeps it ahead at every length: 3.7% better at three rounds and 2.5% at five, both intervals clear of zero.
+
+QASPER's validation split, 945 questions we never used to choose anything, checks this out of sample. There the 3B's loop holds: fused at three rounds it is 4.0% better than E5 alone (interval 2.1% to 6.1%). The curve is flat instead of peaked. One round already gives 3.8%, three give 3.7% and four 4.7%. The gain is steady; which round is best is noise.
+
+Can the model say when to stop? Each draft comes with its own confidence, the mean log-probability the model gave its tokens. We tried two rules: keep the evidence behind the most confident draft, or stop at the first round whose draft is less confident than the one before. Neither beats a fixed three rounds. Keeping the most confident draft's evidence is 3.2% better than E5 alone and 1.3% worse than three rounds (interval 0.0% to 2.8%). Stopping at the first drop is 1.4% better than E5 alone, with an interval that reaches zero. The model's confidence in a draft does not tell good evidence from bad.
+
+## Across the whole library, the loop barely helps
+
+QASPER hands over the paper. Most questions do not come with one. Our general search, the same pipeline for every question, gathers candidates from the whole library: a keyword search over both tiers, plus the paper when the question names it, all split into paragraphs for E5 to rank. We ran the loop there on 600 questions from each of four sets, with each round's ranking fused with E5's:
+
+| Set | E5 alone | Three rounds, fused | Ratio (95% interval) |
+|---|---|---|---|
+| QASPER | 1.093 | 1.086 | 0.993 (0.987 to 0.999) |
+| PubMedQA | 0.804 | 0.805 | 1.000 (0.998 to 1.002) |
+| BigCodeBench | 0.259 | 0.259 | 1.000 (0.999 to 1.000) |
+| DS-1000 | 0.544 | 0.544 | 1.000 (0.999 to 1.001) |
+
+The loop gains 0.7% on QASPER, under the 1% we set as its bar. It changes nothing on the other three sets. Inside one relevant document, a draft steers the search to the right paragraph. Among mixed candidates from a whole library, where most paragraphs come from other documents, it changes little. For code, a one-line draft is the first line of a function, which says little about what to look up.
+
+The same run tested a rule for code, where our search makes answers worse (section 33 of the results): give no passages when E5's best score for a question is low. We chose the threshold on half the questions, all four sets together, and scored it on the other half. It helps BigCodeBench by 1.1% (interval 0.7% to 1.4%) and DS-1000 by 0.6%, leaves PubMedQA level, and costs QASPER 0.6%. Its rule allowed a research set to lose at most 0.5%, so one threshold for every set is not adopted.
+
+## Four ideas that did not hold up
+
+**A condenser carried no evidence.** The model reads three paragraphs, but the evidence sits in the top 20. So we let the frozen 0.5B read E5's top 16 paragraphs and trained a small looped head to condense its states into 16 vectors, placed before the raw top 3 in the same 512-token window. The vectors cut bits by 10.7% (0.810 against 0.908). Another paper's vectors cut them exactly as much, to the fourth decimal. The head had learned one fixed prefix that suits QASPER's answers, not a summary of the paragraphs. Its pass rule required the shuffled vectors to do worse, so it is dropped.
+
+**Reasoning vectors added nothing, twice.** The bet: a vector carrying the right kind of reasoning could specialize part of the model for a question. On the frozen library 0.5B, a small add-on on layers 9 to 13 was driven by different vectors and scored on 4,200 held-out library tasks of seven reasoning types. The add-on helps 2.0%, whatever drives it. Chains of the same reasoning type, chains of a random type and the type given outright all score within 0.03% of one shared vector. Built the way the bet intends, from the four library answers nearest to the question and its facts, the vectors scored 0.5% worse than one shared vector. Reading the nearest library answer as plain text was worse than reading nothing (0.4191 against 0.4178). The library helps through its facts, not through other questions' worked answers.
+
+**Looping layers mostly vanished at equal training time.** Running the middle block of the 0.5B twice during library post-training repeats its gain in a second seed: 0.1% to 2.5% better on every set, most with passages given. But the looped run trains 19% slower. Against a control given that time, it ties on QASPER and on the library's questions. It keeps 0.5% to 1.2% on code and about 1% on PubMedQA with passages. The control's own two seeds differ by up to 1.3% on these sets. Looping costs 23% more computation per token at inference too, so it stays out of the 9B plan.
+
+**A dense index would not find the missing papers.** We planned an index of the library's 36.8M passages built with e-means clustering. A check first: the general search already opens a QASPER question's paper by its exact title for 954 of 1,372 questions. Its paragraphs reach the candidates for 979 (71%). The rest are papers the library does not hold. No index can find them. We did not build it.
+
+## What this does not show
+
+The loop is tested on one 3B checkpoint, a third of the way through training, and one 0.5B. It helps with the paper in hand and barely through the library's general search, which is where most questions would go. Which round is best moves between the test and validation splits; the gain of 3% to 5% does not. Each draft costs a model pass, up to three per question. The loop closes 10% of the gap between E5's paragraphs and the annotators' evidence (0.791 against 0.445); most of that gap is still open. The negative results are single runs with one seed, except the looped layers, which have two.
+
+## Next
+
+The final 3B pair finishes on 29 November. The loop is already queued on both after their library post-training, so the 3B's final QASPER scores will include it, ExeaLM against our Qwen3.5-style build. After that comes post-training that teaches the model to quote the facts it needs from the given text before it answers, written by a teacher and checked so every quote appears in the text.
